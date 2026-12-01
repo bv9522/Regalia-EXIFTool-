@@ -324,7 +324,9 @@ resolve_file_modify_date() {
         value="$(exiftool -s3 -d '%Y-%m-%d %H:%M:%S' "-$tag" "$source" 2>/dev/null | head -n1 || true)"
         [[ -n "$value" ]] || continue
 
-        if normalized="$(date -d "$value" '+%Y:%m:%d %H:%M:%S' 2>/dev/null)" && [[ -n "$normalized" ]]; then
+        if normalized="$(date -d "$value" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" && [[ "$normalized" == "$value" ]]; then
+            normalized="${normalized//-/ :}"
+            normalized="${normalized/ /:}"
             FILE_DATE_VALUE="$normalized"
             FILE_DATE_SOURCE="embedded:$tag"
             {
@@ -339,7 +341,9 @@ resolve_file_modify_date() {
     # YYYY-MM-DD_HH-MM-SS. A date-only filename uses midnight.
     if [[ "$filename" =~ ([12][0-9]{3})([01][0-9])([0-3][0-9])[_-]?([0-2][0-9])([0-5][0-9])([0-5][0-9]) ]]; then
         value="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} ${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]}"
-        if normalized="$(date -d "$value" '+%Y:%m:%d %H:%M:%S' 2>/dev/null)" && [[ -n "$normalized" ]]; then
+        if normalized="$(date -d "$value" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" && [[ "$normalized" == "$value" ]]; then
+            normalized="${normalized//-/ :}"
+            normalized="${normalized/ /:}"
             FILE_DATE_VALUE="$normalized"
             FILE_DATE_SOURCE="filename:datetime"
             {
@@ -702,7 +706,7 @@ for original in "${originals[@]}"; do
             cat "$pair_report/file_modify_date.log"
             rm -f "$temp"
             ((FAILED+=1))
-            printf '%s\\tFAILED\\t\\tNo embedded or filename date available for FileModifyDate\\n' \\
+            printf '%s\tFAILED\t\tNo embedded or filename date available for FileModifyDate\n' \\
                 "$pair" >> "$REPORT/results.tsv"
             continue
         fi
@@ -716,7 +720,7 @@ for original in "${originals[@]}"; do
             cat "$pair_report/file_modify_date.log"
             rm -f "$temp"
             ((FAILED+=1))
-            printf '%s\\tFAILED\\t\\tFileModifyDate restoration failed\\n' \\
+            printf '%s\tFAILED\t\tFileModifyDate restoration failed\n' \\
                 "$pair" >> "$REPORT/results.tsv"
             continue
         fi
@@ -734,13 +738,12 @@ for original in "${originals[@]}"; do
             cat "$pair_report/file_modify_date.log"
             rm -f "$temp"
             ((FAILED+=1))
-            printf '%s\\tFAILED\\t\\tFileModifyDate verification failed\\n' \\
+            printf '%s\tFAILED\t\tFileModifyDate verification failed\n' \\
                 "$pair" >> "$REPORT/results.tsv"
             continue
         fi
 
         file_date_status="VERIFIED"
-    fi
     fi
 
     # --------------------------------------------------
@@ -899,7 +902,9 @@ for original in "${originals[@]}"; do
         echo
         echo "Orientation: ${orientation:-MISSING}"
         echo "Restore FileModifyDate: $RESTORE_FILE_MODIFY_DATE"
-        echo "FileModifyDate status: $file_date_status"\n        echo "FileModifyDate source: ${FILE_DATE_SOURCE:-not resolved}"\n        echo "FileModifyDate value: ${FILE_DATE_VALUE:-not resolved}"
+        echo "FileModifyDate status: $file_date_status"
+        echo "FileModifyDate source: ${FILE_DATE_SOURCE:-not resolved}"
+        echo "FileModifyDate value: ${FILE_DATE_VALUE:-not resolved}"
         echo "Samsung UTC status: $utc_status"
         echo "Samsung trailer status: $trailer_status"
         echo "Thumbnail status: $thumbnail_status"

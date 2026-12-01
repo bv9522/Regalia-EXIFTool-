@@ -340,8 +340,7 @@ resolve_file_modify_date() {
     if [[ "$filename" =~ ([12][0-9]{3})([01][0-9])([0-3][0-9])[_-]?([0-2][0-9])([0-5][0-9])([0-5][0-9]) ]]; then
         value="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} ${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]}"
         if normalized="$(date -d "$value" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" && [[ "$normalized" == "$value" ]]; then
-            normalized="${normalized//-/ :}"
-            normalized="${normalized/ /:}"
+            FILE_DATE_VALUE="$(date -d "$value" '+%Y:%m:%d %H:%M:%S')"
             FILE_DATE_VALUE="$normalized"
             FILE_DATE_SOURCE="filename:datetime"
             {
@@ -704,21 +703,21 @@ for original in "${originals[@]}"; do
             cat "$pair_report/file_modify_date.log"
             rm -f "$temp"
             ((FAILED+=1))
-            printf '%s\tFAILED\t\tNo embedded or filename date available for FileModifyDate\n' \\
+            printf '%s\tFAILED\t\tNo embedded or filename date available for FileModifyDate\n' \
                 "$pair" >> "$REPORT/results.tsv"
             continue
         fi
 
-        if ! exiftool -overwrite_original -P \\
-            "-FileModifyDate=$FILE_DATE_VALUE" \\
-            "$temp" \\
+        if ! exiftool -overwrite_original -P \
+            "-FileModifyDate=$FILE_DATE_VALUE" \
+            "$temp" \
             >> "$pair_report/file_modify_date.log" 2>&1; then
 
             echo "Filesystem timestamp restoration failed."
             cat "$pair_report/file_modify_date.log"
             rm -f "$temp"
             ((FAILED+=1))
-            printf '%s\tFAILED\t\tFileModifyDate restoration failed\n' \\
+            printf '%s\tFAILED\t\tFileModifyDate restoration failed\n' \
                 "$pair" >> "$REPORT/results.tsv"
             continue
         fi
@@ -736,7 +735,7 @@ for original in "${originals[@]}"; do
             cat "$pair_report/file_modify_date.log"
             rm -f "$temp"
             ((FAILED+=1))
-            printf '%s\tFAILED\t\tFileModifyDate verification failed\n' \\
+            printf '%s\tFAILED\t\tFileModifyDate verification failed\n' \
                 "$pair" >> "$REPORT/results.tsv"
             continue
         fi

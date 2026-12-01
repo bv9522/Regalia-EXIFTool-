@@ -325,9 +325,7 @@ resolve_file_modify_date() {
         [[ -n "$value" ]] || continue
 
         if normalized="$(date -d "$value" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" && [[ "$normalized" == "$value" ]]; then
-            normalized="${normalized//-/ :}"
-            normalized="${normalized/ /:}"
-            FILE_DATE_VALUE="$normalized"
+            FILE_DATE_VALUE="$(date -d "$value" '+%Y:%m:%d %H:%M:%S')"
             FILE_DATE_SOURCE="embedded:$tag"
             {
                 echo "FILEMODIFYDATE_SOURCE=$FILE_DATE_SOURCE"
@@ -354,8 +352,8 @@ resolve_file_modify_date() {
         fi
     elif [[ "$filename" =~ ([12][0-9]{3})[-_]([01][0-9])[-_]([0-3][0-9]) ]]; then
         value="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} 00:00:00"
-        if normalized="$(date -d "$value" '+%Y:%m:%d %H:%M:%S' 2>/dev/null)" && [[ -n "$normalized" ]]; then
-            FILE_DATE_VALUE="$normalized"
+        if normalized="$(date -d "$value" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" && [[ "$normalized" == "$value" ]]; then
+            FILE_DATE_VALUE="$(date -d "$value" '+%Y:%m:%d %H:%M:%S')"
             FILE_DATE_SOURCE="filename:date-only"
             {
                 echo "FILEMODIFYDATE_SOURCE=$FILE_DATE_SOURCE"

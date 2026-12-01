@@ -349,6 +349,17 @@ resolve_file_modify_date() {
             } > "$report"
             return 0
         fi
+    elif [[ "$filename" =~ ([12][0-9]{3})-([01][0-9])-([0-3][0-9])[_T]([0-2][0-9])-([0-5][0-9])-([0-5][0-9]) ]]; then
+        value="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} ${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]}"
+        if normalized="$(date -d "$value" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" && [[ "$normalized" == "$value" ]]; then
+            FILE_DATE_VALUE="$(date -d "$value" '+%Y:%m:%d %H:%M:%S')"
+            FILE_DATE_SOURCE="filename:datetime"
+            {
+                echo "FILEMODIFYDATE_SOURCE=$FILE_DATE_SOURCE"
+                echo "FILEMODIFYDATE_VALUE=$FILE_DATE_VALUE"
+            } > "$report"
+            return 0
+        fi
     elif [[ "$filename" =~ ([12][0-9]{3})[-_]([01][0-9])[-_]([0-3][0-9]) ]]; then
         value="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} 00:00:00"
         if normalized="$(date -d "$value" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" && [[ "$normalized" == "$value" ]]; then

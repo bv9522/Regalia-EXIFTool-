@@ -1,7 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 #
 # Restore HEIC Metadata
-# Version: 0.4.0
+# Version: 0.4.1
 #
 # Restores JPEG-compatible photographic metadata from Samsung HEIC
 # originals to Google Photos-edited JPEGs.
@@ -20,7 +20,7 @@
 set -Eeuo pipefail
 shopt -s nullglob nocaseglob
 
-VERSION="0.4.0"
+VERSION="0.4.1"
 WORKDIR="$HOME/storage/shared/Documents/EXIFTool"
 SCRIPT_DIR="$HOME/storage/shared/Documents/Termux Scripts/EXIFTool"
 REPORT_DIR="$WORKDIR/reports"
@@ -114,10 +114,10 @@ METADATA POLICY
 - Remove only XMP-photoshop:Credit and
   XMP-iptcExt:DigitalSourceType.
 - Preserve other edited-only metadata.
-- FileModifyDate is handled separately.
+- FileModifyDate is restored from embedded creation metadata or filename.
 
 FILEMODIFYDATE
-Restore filesystem timestamp: $RESTORE_FILE_MODIFY_DATE
+Restore filesystem timestamp from embedded date/filename: $RESTORE_FILE_MODIFY_DATE
 
 INTEGRITY
 The JPEG coding-stream fingerprint compares coding-critical JPEG
@@ -305,6 +305,70 @@ inventory() {
 
     exiftool -a -u -U -ee3 -G0:1:2 -s -json \
         "$source" > "$destination" 2> "$log"
+}
+
+# Resolve filesystem timestamp from the original's embedded capture/creation date,
+# falling back to a timestamp encoded in its filename. Never use source mtime:
+# moving the HEIC into this work directory changes that filesystem timestamp.
+FILE_DATE_VALUE=""
+FILE_DATE_SOURCE=""
+
+resolve_file_modify_date() {
+    local source="$1"
+    local filename="$2"
+    local report="$3"
+    local tag value normalized
+
+    # Prefer actual capture/creation metadata. The order is intentional.
+    for tag in "DateTimeOriginal" "CreateDate" "XMP:DateCreated" "QuickTime:CreateDate" "QuickTime:MediaCreateDate"; do
+        value="$(exiftool -s3 -d '%Y-%m-%d %H:%M:%S' "-$tag" "$source" 2>/dev/null | head -n1 || true)"
+        [[ -n "$value" ]] || continue
+
+        if normalized="$(date -d "$value" '+%Y:%m:%d %H:%M:%S' 2>/dev/null)" && [[ -n "$normalized" ]]; then
+            FILE_DATE_VALUE="$normalized"
+            FILE_DATE_SOURCE="embedded:$tag"
+            {
+                echo "FILEMODIFYDATE_SOURCE=$FILE_DATE_SOURCE"
+                echo "FILEMODIFYDATE_VALUE=$FILE_DATE_VALUE"
+            } > "$report"
+            return 0
+        fi
+    done
+
+    # Common Samsung/Android filename forms: YYYYMMDD_HHMMSS and
+    # YYYY-MM-DD_HH-MM-SS. A date-only filename uses midnight.
+    if [[ "$filename" =~ ([12][0-9]{3})([01][0-9])([0-3][0-9])[_-]?([0-2][0-9])([0-5][0-9])([0-5][0-9]) ]]; then
+        value="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} ${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]}"
+        if normalized="$(date -d "$value" '+%Y:%m:%d %H:%M:%S' 2>/dev/null)" && [[ -n "$normalized" ]]; then
+            FILE_DATE_VALUE="$normalized"
+            FILE_DATE_SOURCE="filename:datetime"
+            {
+                echo "FILEMODIFYDATE_SOURCE=$FILE_DATE_SOURCE"
+                echo "FILEMODIFYDATE_VALUE=$FILE_DATE_VALUE"
+            } > "$report"
+            return 0
+        fi
+    elif [[ "$filename" =~ ([12][0-9]{3})[-_]([01][0-9])[-_]([0-3][0-9]) ]]; then
+        value="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} 00:00:00"
+        if normalized="$(date -d "$value" '+%Y:%m:%d %H:%M:%S' 2>/dev/null)" && [[ -n "$normalized" ]]; then
+            FILE_DATE_VALUE="$normalized"
+            FILE_DATE_SOURCE="filename:date-only"
+            {
+                echo "FILEMODIFYDATE_SOURCE=$FILE_DATE_SOURCE"
+                echo "FILEMODIFYDATE_VALUE=$FILE_DATE_VALUE"
+            } > "$report"
+            return 0
+        fi
+    fi
+
+    FILE_DATE_VALUE=""
+    FILE_DATE_SOURCE="unavailable"
+    {
+        echo "FILEMODIFYDATE_SOURCE=$FILE_DATE_SOURCE"
+        echo "FILEMODIFYDATE_VALUE="
+        echo "ERROR=No valid embedded creation/capture date or filename date found; source FileModifyDate was deliberately not used."
+    } > "$report"
+    return 1
 }
 
 compare_json() {
@@ -633,41 +697,50 @@ for original in "${originals[@]}"; do
     file_date_status="DISABLED"
 
     if ((RESTORE_FILE_MODIFY_DATE)); then
-        if ! exiftool -overwrite_original \
-            -TagsFromFile "$original" \
-            -FileModifyDate \
-            "$temp" \
-            > "$pair_report/file_modify_date.log" 2>&1; then
+        if ! resolve_file_modify_date "$original" "$original_base" "$pair_report/file_modify_date.log"; then
+            echo "No trustworthy embedded/filename date is available; refusing to copy source FileModifyDate."
+            cat "$pair_report/file_modify_date.log"
+            rm -f "$temp"
+            ((FAILED+=1))
+            printf '%s\\tFAILED\\t\\tNo embedded or filename date available for FileModifyDate\\n' \\
+                "$pair" >> "$REPORT/results.tsv"
+            continue
+        fi
+
+        if ! exiftool -overwrite_original -P \\
+            "-FileModifyDate=$FILE_DATE_VALUE" \\
+            "$temp" \\
+            >> "$pair_report/file_modify_date.log" 2>&1; then
 
             echo "Filesystem timestamp restoration failed."
             cat "$pair_report/file_modify_date.log"
             rm -f "$temp"
             ((FAILED+=1))
-            printf '%s\tFAILED\t\tFileModifyDate restoration failed\n' \
+            printf '%s\\tFAILED\\t\\tFileModifyDate restoration failed\\n' \\
                 "$pair" >> "$REPORT/results.tsv"
             continue
         fi
 
-        source_file_date="$(exiftool -s3 -FileModifyDate "$original" 2>/dev/null || true)"
-        restored_file_date="$(exiftool -s3 -FileModifyDate "$temp" 2>/dev/null || true)"
+        restored_file_date="$(exiftool -s3 -d '%Y:%m:%d %H:%M:%S' -FileModifyDate "$temp" 2>/dev/null || true)"
 
         {
-            echo "Source FileModifyDate: $source_file_date"
+            echo "Resolved date source: $FILE_DATE_SOURCE"
+            echo "Resolved date value: $FILE_DATE_VALUE"
             echo "Restored FileModifyDate: $restored_file_date"
         } >> "$pair_report/file_modify_date.log"
 
-        if [[ -z "$source_file_date" ||
-              "$source_file_date" != "$restored_file_date" ]]; then
+        if [[ -z "$FILE_DATE_VALUE" || "$FILE_DATE_VALUE" != "$restored_file_date" ]]; then
             echo "Filesystem timestamp verification failed."
             cat "$pair_report/file_modify_date.log"
             rm -f "$temp"
             ((FAILED+=1))
-            printf '%s\tFAILED\t\tFileModifyDate verification failed\n' \
+            printf '%s\\tFAILED\\t\\tFileModifyDate verification failed\\n' \\
                 "$pair" >> "$REPORT/results.tsv"
             continue
         fi
 
         file_date_status="VERIFIED"
+    fi
     fi
 
     # --------------------------------------------------
@@ -826,7 +899,7 @@ for original in "${originals[@]}"; do
         echo
         echo "Orientation: ${orientation:-MISSING}"
         echo "Restore FileModifyDate: $RESTORE_FILE_MODIFY_DATE"
-        echo "FileModifyDate status: $file_date_status"
+        echo "FileModifyDate status: $file_date_status"\n        echo "FileModifyDate source: ${FILE_DATE_SOURCE:-not resolved}"\n        echo "FileModifyDate value: ${FILE_DATE_VALUE:-not resolved}"
         echo "Samsung UTC status: $utc_status"
         echo "Samsung trailer status: $trailer_status"
         echo "Thumbnail status: $thumbnail_status"
@@ -916,7 +989,7 @@ done
     echo "Output directory: $OUTPUT"
     echo "Report directory: $REPORT"
     echo
-    echo "FileModifyDate restored: $RESTORE_FILE_MODIFY_DATE"
+    echo "FileModifyDate restored from embedded creation date/filename: $RESTORE_FILE_MODIFY_DATE"
     echo
     echo "A successful result means the source files remained unchanged,"
     echo "JPEG coding/scan fingerprints matched, dimensions and ICC"
